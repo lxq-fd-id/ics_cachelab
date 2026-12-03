@@ -58,8 +58,65 @@ static void usage(const char *prog)
  */
 static void access_cache(uint64_t addr)
 {
-    (void)addr;
-    (void)tick;
+    /* 地址分为：tag | 组索引 | 块内偏移 */
+    uint64_t block = (b == 64) ? 0 : (addr >> b);
+    uint64_t set_index = block & ((1ULL << s) - 1);
+    uint64_t tag = (s + b == 64) ? 0 : (addr >> (s + b));
+
+    /* 找到这一组的第一行 */
+    line_t *set = &cache[(size_t)set_index * (size_t)E];
+
+    int empty = -1;
+    int victim = 0;
+
+    /* 每访问一次，时间加一 */
+    tick++;
+
+    for (int i = 0; i < E; i++) {
+        /* 有效且 tag 相同：命中 */
+        if (set[i].valid && set[i].tag == tag) {
+            hits++;
+            set[i].last_used = tick;
+
+            if (verbose)
+                printf(" hit");
+
+            return;
+        }
+
+        /* 记住第一个空行的位置 */
+        if (!set[i].valid && empty == -1)
+            empty = i;
+
+        /* 记住最久没有使用的行 */
+        if (set[i].last_used < set[victim].last_used)
+            victim = i;
+    }
+
+    /* 找遍这一组也没有命中 */
+    misses++;
+
+    if (verbose)
+        printf(" miss");
+
+    int target;
+
+    if (empty != -1) {
+        /* 有空行，直接使用 */
+        target = empty;
+    } else {
+        /* 没有空行，替换最久没有使用的行 */
+        target = victim;
+        evictions++;
+
+        if (verbose)
+            printf(" eviction");
+    }
+
+    /* 把新的块装入选中的行 */
+    set[target].valid = 1;
+    set[target].tag = tag;
+    set[target].last_used = tick;
 }
 
 /* replay - run every data access in the trace through the cache */
